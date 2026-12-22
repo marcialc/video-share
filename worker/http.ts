@@ -42,7 +42,7 @@ export function json(data: unknown, status = 200): Response { return Response.js
 export function secure(response: Response): Response {
   response.headers.set('X-Content-Type-Options', 'nosniff')
   response.headers.set('Referrer-Policy', 'no-referrer')
-  response.headers.set('Cache-Control', 'private, no-store')
+  if (!response.headers.has('Cache-Control')) response.headers.set('Cache-Control', 'private, no-store')
   response.headers.set('Cross-Origin-Resource-Policy', 'same-origin')
   return response
 }

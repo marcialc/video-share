@@ -1,6 +1,8 @@
 import { api, ApiError } from './api'
 import { MAX_FILE_SIZE, UPLOAD_TYPES, ZIP_TYPE } from '../../shared/types'
 
+const PART_CONCURRENCY = 4
+
 export interface UploadItem { id: string; name: string; progress: number; status: 'waiting' | 'uploading' | 'done' | 'error'; error?: string }
 
 function mimeType(file: File) {
@@ -63,7 +65,7 @@ function uploadPart(path: string, chunk: Blob, onProgress: (loaded: number) => v
     signal.addEventListener('abort', abort, { once: true })
     xhr.open('PUT', path)
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
-    xhr.timeout = 180000
+    xhr.timeout = 720000
     xhr.upload.onprogress = event => onProgress(event.loaded)
     xhr.onloadend = () => signal.removeEventListener('abort', abort)
     xhr.onabort = () => reject(new DOMException('Upload canceled', 'AbortError'))
@@ -80,6 +82,68 @@ function uploadPart(path: string, chunk: Blob, onProgress: (loaded: number) => v
   })
 }
 
+function backoff(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve()
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
+async function uploadParts(id: string, file: File, chunkSize: number, onProgress: (progress: number) => void, callerSignal: AbortSignal) {
+  callerSignal.throwIfAborted()
+  const count = Math.ceil(file.size / chunkSize)
+  const parts = new Array<{ partNumber: number; etag: string }>(count)
+  const loadedBytes = new Array<number>(count).fill(0)
+  const controller = new AbortController()
+  const { signal } = controller
+  const abort = () => controller.abort(callerSignal.reason)
+  let nextIndex = 0
+  let reported = 0
+
+  const report = (index: number, loaded: number) => {
+    loadedBytes[index] = loaded
+    const progress = Math.min(98, Math.round(loadedBytes.reduce((sum, bytes) => sum + bytes, 0) / file.size * 98))
+    // A retried part starts over, but the visible progress must not.
+    if (progress > reported) onProgress(reported = progress)
+  }
+
+  const worker = async () => {
+    while (nextIndex < count) {
+      signal.throwIfAborted()
+      const index = nextIndex++
+      const chunk = file.slice(index * chunkSize, (index + 1) * chunkSize)
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          parts[index] = await uploadPart(`/api/uploads/${id}/parts/${index + 1}`, chunk, loaded => report(index, Math.min(loaded, chunk.size)), signal)
+          report(index, chunk.size)
+          break
+        } catch (error) {
+          if (signal.aborted || attempt === 2 || (error instanceof ApiError && error.status < 500)) throw error
+          await backoff((attempt + 1) * 1000, signal)
+          signal.throwIfAborted()
+        }
+      }
+    }
+  }
+
+  callerSignal.addEventListener('abort', abort, { once: true })
+  try {
+    // Only the first abort sets the reason, so the original failure survives the AbortErrors it causes.
+    // Every worker settles before this returns, so cleanup never races an in-flight part.
+    await Promise.all(Array.from({ length: Math.min(PART_CONCURRENCY, count) }, () => worker().catch(error => controller.abort(error))))
+  } finally {
+    callerSignal.removeEventListener('abort', abort)
+  }
+  signal.throwIfAborted()
+  return parts
+}
+
 export async function uploadVideo(file: File, folderId: string | null, onProgress: (progress: number) => void, signal: AbortSignal): Promise<void> {
   const validation = validateFile(file)
   if (validation) throw new Error(validation)
@@ -88,25 +152,7 @@ export async function uploadVideo(file: File, folderId: string | null, onProgres
   const { id, chunkSize } = await api<{ id: string; chunkSize: number }>('/api/uploads', { method: 'POST', signal, body: JSON.stringify({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 180) || 'Untitled', originalName: file.name, size: file.size, mimeType: mimeType(file), folderId, duration: metadata.duration }) })
   let completed = false
   try {
-    const parts: { partNumber: number; etag: string }[] = []
-    for (let offset = 0; offset < file.size; offset += chunkSize) {
-      signal.throwIfAborted()
-      const chunk = file.slice(offset, offset + chunkSize)
-      const partNumber = parts.length + 1
-      let uploaded = false
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          parts.push(await uploadPart(`/api/uploads/${id}/parts/${partNumber}`, chunk, loaded => onProgress(Math.min(98, Math.round((offset + loaded) / file.size * 98))), signal))
-          uploaded = true
-          break
-        } catch (error) {
-          if (signal.aborted || attempt === 2 || (error instanceof ApiError && error.status < 500)) throw error
-          await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1000))
-          signal.throwIfAborted()
-        }
-      }
-      if (!uploaded) throw new Error('Couldn’t upload this file.')
-    }
+    const parts = await uploadParts(id, file, chunkSize, onProgress, signal)
     signal.throwIfAborted()
     // Completion is intentionally not abortable: a completed video must not be removed on cancellation.
     for (let attempt = 0; attempt < 3; attempt++) {

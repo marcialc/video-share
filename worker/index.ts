@@ -26,31 +26,39 @@ async function media(request: Request, env: Env, video: VideoRow, thumbnail: boo
   if (!['GET', 'HEAD'].includes(request.method)) throw new HttpError(405, 'Method not allowed.')
   const key = thumbnail ? video.thumbnail_key : video.object_key
   if (!key) throw new HttpError(404, 'Preview not available.')
-  const meta = await env.VIDEOS.head(key)
-  if (!meta) throw new HttpError(404, 'File not found.')
-  const headers = new Headers({ 'Content-Type': thumbnail ? 'image/jpeg' : video.mime_type, 'Accept-Ranges': 'bytes', ETag: meta.httpEtag })
+  const requested = request.headers.get('range')
+  const ifRange = request.headers.get('if-range')
+  // The size in D1 is verified when an upload completes, so most video requests need only one R2 read.
+  const meta = request.method === 'HEAD' || (requested && (ifRange || thumbnail)) ? await env.VIDEOS.head(key) : undefined
+  if (meta === null) throw new HttpError(404, 'File not found.')
+  const headers = new Headers({ 'Content-Type': thumbnail ? 'image/jpeg' : video.mime_type, 'Accept-Ranges': 'bytes' })
+  if (thumbnail) headers.set('Cache-Control', 'private, max-age=300')
   // Zip files can't be viewed in the browser, so they always download under their original name.
   if (!thumbnail && (isZip(video) || new URL(request.url).searchParams.has('download'))) {
     const filename = video.original_name.replace(/[^\x20-\x7E]|["\\]/g, '_')
     headers.set('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(video.original_name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16))}`)
   }
   let range: { offset: number; length: number } | undefined
-  const requested = request.headers.get('range')
-  const ifRange = request.headers.get('if-range')
-  if (requested && (!ifRange || ifRange === meta.httpEtag)) {
+  if (requested && (!ifRange || ifRange === meta?.httpEtag)) {
+    const size = meta?.size ?? video.size
+    const unsatisfiable = async () => {
+      if (!meta && !await env.VIDEOS.head(key)) throw new HttpError(404, 'File not found.')
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
+    }
     const match = /^bytes=(\d*)-(\d*)$/.exec(requested)
-    if (!match || (!match[1] && !match[2])) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${meta.size}` } })
-    const start = match[1] ? Number(match[1]) : Math.max(0, meta.size - Number(match[2]))
-    const end = match[1] && match[2] ? Math.min(Number(match[2]), meta.size - 1) : meta.size - 1
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= meta.size || (!match[1] && Number(match[2]) === 0)) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${meta.size}` } })
+    if (!match || (!match[1] && !match[2])) return unsatisfiable()
+    const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+    const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size || (!match[1] && Number(match[2]) === 0)) return unsatisfiable()
     range = { offset: start, length: end - start + 1 }
-    headers.set('Content-Range', `bytes ${start}-${end}/${meta.size}`)
+    headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
   }
-  headers.set('Content-Length', String(range?.length ?? meta.size))
-  if (request.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers })
-  const object = await env.VIDEOS.get(key, range ? { range } : undefined)
-  if (!object) throw new HttpError(404, 'File not found.')
-  return new Response(object.body, { status: range ? 206 : 200, headers })
+  const object = request.method === 'HEAD' ? null : await env.VIDEOS.get(key, range ? { range } : undefined)
+  const file = object ?? (request.method === 'HEAD' ? meta : null)
+  if (!file) throw new HttpError(404, 'File not found.')
+  headers.set('ETag', file.httpEtag)
+  headers.set('Content-Length', String(range?.length ?? file.size))
+  return new Response(object?.body ?? null, { status: range ? 206 : 200, headers })
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
