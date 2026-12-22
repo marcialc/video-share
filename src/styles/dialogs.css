@@ -1,0 +1,108 @@
+/* Dialog bodies: share, upload, folder colours, player. */
+
+/* Shared pieces */
+.dialog-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.dialog-item-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: .875rem; font-weight: 500; }
+.dialog-note { font-size: .8125rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.dialog-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.dialog-field > span:first-child { font-size: .8125rem; font-weight: 500; }
+.dialog-select { position: relative; display: block; }
+.dialog-select select { appearance: none; width: 100%; height: 40px; padding: 0 36px 0 12px; border-radius: var(--radius-control); font-size: .875rem; text-overflow: ellipsis; color: var(--foreground); background: var(--fill); }
+.dialog-select option { color: var(--foreground); background: var(--surface); }
+.dialog-select select:focus-visible { outline-color: var(--foreground); outline-offset: 0; }
+.dialog-select select:disabled { opacity: .5; }
+.dialog-select svg { position: absolute; right: 12px; top: 0; bottom: 0; margin: auto 0; color: var(--muted-foreground); pointer-events: none; }
+@media (pointer: coarse) { .dialog-select select { height: 44px; } }
+@media (max-width: 700px) { .dialog-select select { height: 44px; font-size: 1rem; } }
+
+/* Folder colours: 28px swatches spaced so each one gets a 44px target. */
+.color-choices { display: flex; gap: 16px; padding: 4px; }
+.color-choice { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #fff; background: var(--folder-color); transition: transform 140ms var(--ease-out); }
+.color-choice::before { content: ''; position: absolute; inset: -8px; }
+.color-choice:active { transform: scale(.94); }
+.color-choice.color-amber { color: #1d1d1f; }
+.color-choice.is-selected { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--folder-color); }
+.color-choice.is-selected:focus-visible { outline-offset: 5px; }
+
+/* Share */
+.share-state { display: flex; align-items: center; gap: 12px; }
+.share-state-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted-foreground); background: var(--fill); }
+.share-state-icon.is-on { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.share-state strong { display: block; font-weight: 600; }
+.share-state p { font-size: .8125rem; color: var(--muted-foreground); }
+.link-field { display: flex; align-items: stretch; }
+/* Both labels occupy the same cell, so the button is always as wide as the longer one. */
+.copy-label { display: grid; }
+.copy-label > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.copy-label[data-copied='false'] > :last-child, .copy-label[data-copied='true'] > :first-child { visibility: hidden; }
+
+/* Upload */
+.upload-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 176px; padding: 24px 16px; border: 1px dashed transparent; border-radius: 14px; text-align: center; background: var(--fill); transition: background-color 140ms ease, border-color 140ms ease; }
+.upload-dropzone > * { pointer-events: none; }
+.upload-dropzone svg { margin-bottom: 8px; color: var(--muted-foreground); }
+.upload-dropzone strong { font-weight: 600; }
+.upload-dropzone small { font-size: .8125rem; color: var(--muted-foreground); }
+.upload-dropzone.is-compact { flex-direction: row; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: var(--radius-control); }
+.upload-dropzone.is-compact svg { margin: 0; }
+.upload-dropzone.is-dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.upload-dropzone:disabled { opacity: .5; }
+@media (hover: hover) and (pointer: fine) { .upload-dropzone:not(:disabled, .is-dragging):hover { background: var(--fill-hover); } }
+
+.upload-queue { max-height: min(38dvh, 320px); overflow-y: auto; overscroll-behavior: contain; }
+.upload-item { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 4px 8px 0; }
+.upload-item + .upload-item { border-top: 1px solid var(--hairline); }
+.upload-item-icon { flex: none; color: var(--muted-foreground); }
+.upload-item-icon.is-error { color: var(--destructive); }
+.upload-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.upload-item-meta { display: flex; justify-content: space-between; gap: 12px; font-size: .8125rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.upload-item-meta.is-error { color: var(--destructive); overflow-wrap: anywhere; }
+.upload-item-status { display: grid; flex: none; place-items: center; width: 36px; color: var(--muted-foreground); }
+.upload-progress { height: 4px; margin-top: 6px; overflow: hidden; border-radius: 2px; background: var(--fill-hover); }
+.upload-progress > div { height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform 200ms var(--ease-out); }
+.upload-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Player. Pages cap the height with --player-max-h; the black surface keeps its full width.
+   It is black in both themes, so it carries its own dark tokens. */
+.player-surface { --foreground: #f5f5f7; --muted-foreground: #b4b4ba; --fill: rgb(255 255 255 / .16); --fill-hover: rgb(255 255 255 / .24); --primary: #f5f5f7; --primary-foreground: #1d1d1f; position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: var(--player-max-h, none); overflow: hidden; color: var(--foreground); background: #000; }
+.player-surface video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* A 16:9 box on a phone is too short for the recovery actions; min-height wins over the cap. */
+.player-surface.has-error { min-height: 18rem; }
+.player-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; overflow-y: auto; padding: 20px 16px; text-align: center; background: rgb(0 0 0 / .88); }
+.player-error::before, .player-error::after { content: ''; margin: auto; }
+.player-error > * { flex: none; }
+.player-error > svg { margin-bottom: 4px; color: var(--muted-foreground); }
+.player-error strong { font-size: 1rem; font-weight: 600; }
+.player-error p { max-width: 24rem; font-size: .8125rem; color: var(--muted-foreground); }
+.player-recovery { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+
+.zip-preview { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 260px; padding: 48px 24px; text-align: center; background: var(--fill); }
+.zip-preview > svg { margin-bottom: 12px; color: var(--muted-foreground); }
+.zip-preview > strong { max-width: 100%; overflow-wrap: anywhere; font-size: 1rem; font-weight: 600; }
+.zip-preview > p { color: var(--muted-foreground); }
+
+.player-dialog { --player-max-h: max(8rem, calc(90dvh - 8.5rem)); }
+.player-details { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; padding: 20px 24px 24px; }
+.player-details .dialog-footer { flex: none; }
+.player-dialog:has(.player-surface) .dialog-close { color: #fff; background: rgb(0 0 0 / .6); }
+@media (hover: hover) and (pointer: fine) { .player-dialog:has(.player-surface) .dialog-close:hover { color: #fff; background: rgb(0 0 0 / .8); } }
+/* Safari draws its volume control in the video's top right corner, so there the close button gets its own black strip. */
+@supports (font: -apple-system-body) {
+  .player-dialog:has(.player-stage.is-video) { --player-max-h: max(8rem, calc(90dvh - 12.5rem)); }
+  .player-stage.is-video { padding-top: 64px; background: #000; }
+  .player-dialog:has(.player-stage.is-video) .dialog-close { background: rgb(255 255 255 / .18); }
+}
+
+/* Button utilities set their own height, hence !important for the 48px sheet buttons. */
+@media (max-width: 600px) {
+  .dialog-actions > :is(button, a) { width: 100%; height: 48px !important; }
+  .upload-footer { flex-direction: column; align-items: stretch; }
+  .upload-footer > .dialog-note { text-align: center; }
+  .player-dialog { --player-max-h: max(8rem, calc(90dvh - 17rem)); }
+  .player-dialog:has(.player-stage.is-video) { --player-max-h: max(8rem, calc(90dvh - 21rem)); }
+  .player-details { flex-direction: column; align-items: stretch; padding: 16px 20px max(20px, env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .color-choice:active { transform: none; }
+  .upload-progress > div { transition: none; }
+}

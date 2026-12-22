@@ -1,34 +1,182 @@
-import { useEffect, useState } from 'react'
-import { Download, FileArchive, Film, FolderOpen, Link2, Loader2, Play } from 'lucide-react'
-import { Brand } from './brand'
+import { useEffect, useRef, useState } from 'react'
+import { Download, Folder } from 'lucide-react'
 import { VideoPlayer, ZipPreview } from './player'
+import { PublicError, PublicPage } from './shared-video'
+import { Thumbnail } from './thumbnail'
 import { Button } from './ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
+import { useLast } from './use-last'
 import { api, errorMessage } from '@/lib/api'
-import { formatBytes, formatDuration } from '@/lib/utils'
+import { cn, formatBytes, formatDuration } from '@/lib/utils'
 import { isZip, type PublicFolder, type PublicFolderVideo } from '../../shared/types'
+
+function FolderSkeleton() {
+  return (
+    <div role="status">
+      <span className="sr-only">Loading the folder…</span>
+      <div className="folder-page-heading">
+        <div className="public-skeleton public-skeleton-folder" />
+        <div className="folder-page-title">
+          <div className="public-skeleton public-skeleton-title" />
+          <div className="public-skeleton public-skeleton-line" />
+        </div>
+      </div>
+      <div className="media-grid">
+        {Array.from({ length: 8 }, (_, index) => (
+          <div key={index}>
+            <div className="public-skeleton public-skeleton-thumb" />
+            <div className="public-skeleton public-skeleton-line mt-3" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function FolderItem({ video, base, onOpen }: { video: PublicFolderVideo; base: string; onOpen: () => void }) {
+  return (
+    <article className="min-w-0">
+      <Thumbnail
+        name={video.name}
+        src={video.has_thumbnail ? `${base}/thumbnail` : undefined}
+        zip={isZip(video)}
+        duration={video.duration}
+        onClick={onOpen}
+      />
+      <div className="folder-item-info">
+        <div className="min-w-0 flex-1">
+          <button type="button" className="folder-item-name" onClick={onOpen}>
+            <span className="media-name">{video.name}</span>
+          </button>
+          <p className="media-meta">{formatBytes(video.size)}</p>
+        </div>
+        <Button variant="ghost" size="icon" className="folder-item-download" asChild>
+          <a href={`${base}/media?download`} download aria-label={`Download ${video.name}`} title="Download">
+            <Download />
+          </a>
+        </Button>
+      </div>
+    </article>
+  )
+}
+
+function FolderPlayer({ video, token, close }: { video: PublicFolderVideo | null; token: string; close: () => void }) {
+  const content = useRef<HTMLDivElement>(null)
+  const shown = useLast(video)
+  const base = shown ? `/api/shared-folders/${token}/videos/${shown.id}` : ''
+
+  function handleOpenChange(open: boolean) {
+    if (open) return
+    // The content stays mounted for the exit animation, so stop the sound right away.
+    content.current?.querySelector('video')?.pause()
+    close()
+  }
+
+  return (
+    <Dialog open={Boolean(video)} onOpenChange={handleOpenChange}>
+      <DialogContent ref={content} className="player-dialog gap-0 p-0 min-[601px]:max-w-5xl">
+        {shown && (
+          <>
+            <div className={cn('player-stage', !isZip(shown) && 'is-video')}>
+              {isZip(shown)
+                ? <ZipPreview filename={shown.original_name} />
+                : (
+                  <VideoPlayer
+                    key={shown.id}
+                    source={`${base}/media`}
+                    poster={shown.has_thumbnail ? `${base}/thumbnail` : undefined}
+                    name={shown.name}
+                  />
+                )}
+            </div>
+            <div className="player-details">
+              <DialogHeader className="min-w-0 pr-0">
+                <DialogTitle className="max-w-xl">{shown.name}</DialogTitle>
+                <DialogDescription className="tabular-nums">
+                  {shown.duration !== null && `${formatDuration(shown.duration)} · `}
+                  {formatBytes(shown.size)}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="dialog-actions">
+                <Button variant="outline" asChild>
+                  <a href={`${base}/media?download`} download>
+                    <Download />
+                    {isZip(shown) ? 'Download zip' : 'Download video'}
+                  </a>
+                </Button>
+              </DialogFooter>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function FolderContents({ folder, token }: { folder: PublicFolder; token: string }) {
+  const [playing, setPlaying] = useState<PublicFolderVideo | null>(null)
+  const count = folder.videos.length
+  const size = folder.videos.reduce((sum, video) => sum + video.size, 0)
+
+  return (
+    <>
+      <div className={`folder-page-heading color-${folder.color}`}>
+        <Folder className="folder-page-icon" fill="currentColor" strokeWidth={1.5} aria-hidden="true" />
+        <div className="folder-page-title">
+          <h1>{folder.name}</h1>
+          <p>
+            {count} {count === 1 ? 'item' : 'items'}
+            {count > 0 && ` · ${formatBytes(size)}`}
+          </p>
+        </div>
+      </div>
+      {count > 0
+        ? (
+          <div className="media-grid">
+            {folder.videos.map(video => (
+              <FolderItem
+                key={video.id}
+                video={video}
+                base={`/api/shared-folders/${token}/videos/${video.id}`}
+                onOpen={() => setPlaying(video)}
+              />
+            ))}
+          </div>
+        )
+        : (
+          <div className="public-notice">
+            <h2>Nothing here yet</h2>
+            <p>Files added to this folder will show up at this link.</p>
+          </div>
+        )}
+      <FolderPlayer video={playing} token={token} close={() => setPlaying(null)} />
+    </>
+  )
+}
 
 export function SharedFolder({ token }: { token: string }) {
   const [folder, setFolder] = useState<PublicFolder | null>(null)
-  const [playing, setPlaying] = useState<PublicFolderVideo | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
     void api<PublicFolder>(`/api/shared-folders/${token}`)
-      .then(result => { if (active) { setFolder(result); document.title = `${result.name} — Frame` } })
+      .then(result => {
+        if (!active) return
+        setFolder(result)
+        document.title = `${result.name} — Frame`
+      })
       .catch(err => { if (active) setError(errorMessage(err)) })
     return () => { active = false }
   }, [token])
 
-  const source = playing ? `/api/shared-folders/${token}/videos/${playing.id}/media` : ''
-  return <div className="shared-page shared-folder-page">
-    <header><Brand /><span><Link2 size={14} />Shared with you</span></header>
-    <main>{error ? <div className="shared-error"><span className="dialog-icon"><FolderOpen /></span><h1>This link isn’t available</h1><p>{error}</p></div> : !folder ? <div className="loading-state"><Loader2 className="animate-spin" /><p>Loading the folder…</p></div> : <>
-      <div className="shared-folder-heading"><span className={`shared-folder-icon color-${folder.color}`}><FolderOpen size={25} /></span><div><div className="shared-eyebrow">A FOLDER SHARED WITH YOU</div><h1>{folder.name}</h1><p className="shared-meta">{folder.videos.length} {folder.videos.length === 1 ? 'item' : 'items'} · {formatBytes(folder.videos.reduce((sum, video) => sum + video.size, 0))}</p></div></div>
-      {folder.videos.length ? <div className="shared-folder-grid">{folder.videos.map(video => <article className="shared-folder-video" key={video.id}><button className="shared-folder-preview" aria-label={`${isZip(video) ? 'Open' : 'Play'} ${video.name}`} onClick={() => setPlaying(video)}>{video.has_thumbnail ? <img src={`/api/shared-folders/${token}/videos/${video.id}/thumbnail`} alt="" loading="lazy" /> : <span className="shared-folder-placeholder">{isZip(video) ? <FileArchive size={32} strokeWidth={1.5} /> : <Film size={28} />}</span>}{!isZip(video) && <span className="shared-folder-play"><Play size={17} fill="currentColor" /></span>}</button><div className="shared-folder-video-info"><button onClick={() => setPlaying(video)}>{video.name}</button><p>{formatBytes(video.size)}{video.duration !== null && ` · ${formatDuration(video.duration)}`}</p><Button variant="outline" size="sm" asChild><a href={`/api/shared-folders/${token}/videos/${video.id}/media?download`} download><Download size={14} />Download</a></Button></div></article>)}</div> : <div className="shared-folder-empty"><FolderOpen size={30} /><h2>Nothing here yet</h2><p>Files added to this folder will show up at this link.</p></div>}
-    </>}</main>
-    <Dialog open={Boolean(playing)} onOpenChange={next => { if (!next) setPlaying(null) }}><DialogContent className="player-dialog max-w-4xl p-0">{playing && <>{isZip(playing) ? <ZipPreview filename={playing.original_name} /> : <VideoPlayer key={playing.id} source={source} poster={playing.has_thumbnail ? `/api/shared-folders/${token}/videos/${playing.id}/thumbnail` : undefined} name={playing.name} />}<div className="flex flex-wrap items-center justify-between gap-4 px-6 pb-6"><DialogHeader><DialogTitle className="max-w-xl break-words">{playing.name}</DialogTitle><DialogDescription>{formatBytes(playing.size)}</DialogDescription></DialogHeader><Button variant="outline" asChild><a href={`${source}?download`} download><Download />{isZip(playing) ? 'Download zip' : 'Download video'}</a></Button></div></>}</DialogContent></Dialog>
-    <footer>Keep the good stuff. <span>Made with frame.</span></footer>
-  </div>
+  return (
+    <PublicPage>
+      {error
+        ? <PublicError message={error} />
+        : folder
+          ? <FolderContents folder={folder} token={token} />
+          : <FolderSkeleton />}
+    </PublicPage>
+  )
 }

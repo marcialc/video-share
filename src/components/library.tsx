@@ -1,90 +1,415 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownUp, ArrowRight, Check, ChevronRight, CircleHelp, Cloud, Ellipsis, Film, Folder as FolderIcon, FolderOpen, FolderPlus, Grid2X2, LayoutGrid, Link2, List, Loader2, LockKeyhole, LogOut, Menu, Pencil, Play, Plus, Search, Trash2, Upload, UploadCloud, X } from 'lucide-react'
-import { toast } from 'sonner'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
+import { ArrowDownUp, ChevronDown, ChevronLeft, CircleAlert, Film, Folder as FolderIcon, FolderPlus, LayoutGrid, Link2, List, Menu, Search, Upload, UploadCloud, X } from 'lucide-react'
 import { Button } from './ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu'
-import { Brand } from './brand'
+import { EmptyLibrary, EmptyState, LibrarySkeleton } from './empty-state'
+import { FolderCard, NewFolderTile, countLabel } from './folder-card'
 import { LibraryDialogs, type LibraryAction } from './library-dialogs'
+import { PlayerDialog } from './player'
+import { Sidebar, type Section } from './sidebar'
 import { UploadDialog } from './upload-dialog'
 import { VideoCard } from './video-card'
-import { PlayerDialog } from './player'
 import { api, errorMessage } from '@/lib/api'
-import { cn, formatBytes } from '@/lib/utils'
-import type { Library as LibraryData, Folder, Video } from '../../shared/types'
+import { formatBytes } from '@/lib/utils'
+import { isZip, type Library as LibraryData, type Video } from '../../shared/types'
 
-type Section = 'all' | 'folders' | 'shared' | `folder:${string}`
+type View = 'grid' | 'list'
+type Sort = 'newest' | 'oldest' | 'name' | 'size'
+
+const FOLDER_PREVIEW_COUNT = 4
+const searchHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+
+const compareVideos: Record<Sort, (a: Video, b: Video) => number> = {
+  newest: (a, b) => b.created_at.localeCompare(a.created_at),
+  oldest: (a, b) => a.created_at.localeCompare(b.created_at),
+  name: (a, b) => a.name.localeCompare(b.name),
+  size: (a, b) => b.size - a.size,
+}
+
+/** Must match the sidebar breakpoint in library.css. */
+const drawerQuery = window.matchMedia('(max-width: 860px)')
+function subscribeDrawer(notify: () => void) {
+  drawerQuery.addEventListener('change', notify)
+  return () => drawerQuery.removeEventListener('change', notify)
+}
+
+function ListControls({ sort, view, onSort, onView }: { sort: Sort; view: View; onSort: (sort: Sort) => void; onView: (view: View) => void }) {
+  return (
+    <div className="list-controls">
+      <div className="sort-select">
+        <ArrowDownUp size={14} aria-hidden="true" />
+        <select aria-label="Sort videos" value={sort} onChange={event => onSort(event.target.value as Sort)}>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="name">Name A–Z</option>
+          <option value="size">Largest first</option>
+        </select>
+        <ChevronDown size={14} aria-hidden="true" />
+      </div>
+      <div className="view-toggle" role="group" aria-label="Video layout">
+        <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={view === 'grid'} onClick={() => onView('grid')}>
+          <LayoutGrid size={16} />
+        </button>
+        <button type="button" aria-label="List view" title="List view" aria-pressed={view === 'list'} onClick={() => onView('list')}>
+          <List size={16} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function Library({ local, onLogout }: { local: boolean; onLogout: () => void }) {
   const [data, setData] = useState<LibraryData>({ folders: [], videos: [] })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [section, setSection] = useState<Section>('all')
   const [search, setSearch] = useState('')
-  const [sort, setSort] = useState('newest')
-  const [view, setView] = useState<'grid' | 'list'>(() => localStorage.getItem('frame-view') === 'list' ? 'list' : 'grid')
+  const [sort, setSort] = useState<Sort>('newest')
+  const [view, setView] = useState<View>(() => localStorage.getItem('frame-view') === 'list' ? 'list' : 'grid')
   const [action, setAction] = useState<LibraryAction>(null)
   const [playing, setPlaying] = useState<Video | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [initialFiles, setInitialFiles] = useState<File[]>([])
   const [mobileNav, setMobileNav] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const isDrawer = useSyncExternalStore(subscribeDrawer, () => drawerQuery.matches)
   const dragDepth = useRef(0)
   const searchInput = useRef<HTMLInputElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const navWasOpen = useRef(false)
 
   const refresh = useCallback(async () => {
-    try { const result = await api<LibraryData>('/api/library'); setData(result); setError(null) }
-    catch (err) { setError(errorMessage(err)) }
-    finally { setLoading(false) }
+    try {
+      const result = await api<LibraryData>('/api/library')
+      setData(result)
+      setError(null)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
   useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => { localStorage.setItem('frame-view', view) }, [view])
+
   useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key === 'k') { event.preventDefault(); searchInput.current?.focus() } }
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key !== 'k') return
+      event.preventDefault()
+      // The content is inert while the drawer is open, so close it before moving focus.
+      flushSync(() => setMobileNav(false))
+      searchInput.current?.focus()
+    }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
-  useEffect(() => { localStorage.setItem('frame-view', view) }, [view])
+
+  useEffect(() => {
+    if (!mobileNav) {
+      if (navWasOpen.current) menuButton.current?.focus()
+      navWasOpen.current = false
+      return
+    }
+    navWasOpen.current = true
+    closeButton.current?.focus()
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setMobileNav(false)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [mobileNav])
 
   const activeFolder = section.startsWith('folder:') ? data.folders.find(folder => folder.id === section.slice(7)) : undefined
-  const folderId = activeFolder?.id || null
-  const sharedCount = data.videos.filter(video => video.share_token).length + data.folders.filter(folder => folder.share_token).length
-  const totalSize = data.videos.reduce((sum, video) => sum + video.size, 0)
-  const visibleVideos = data.videos.filter(video => (section === 'shared' ? Boolean(video.share_token) : activeFolder ? video.folder_id === activeFolder.id : true) && video.name.toLowerCase().includes(search.toLowerCase())).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'size' ? b.size - a.size : sort === 'oldest' ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at))
-  const visibleFolders = data.folders.filter(folder => (section !== 'shared' || Boolean(folder.share_token)) && folder.name.toLowerCase().includes(search.toLowerCase()))
-  const title = activeFolder?.name || (section === 'folders' ? 'Your folders' : section === 'shared' ? 'Shared links' : 'All videos')
-  const description = activeFolder ? `${activeFolder.video_count} ${activeFolder.video_count === 1 ? 'item' : 'items'} · ${formatBytes(activeFolder.total_size)}` : section === 'folders' ? 'A place for every project, adventure, and little moment.' : section === 'shared' ? 'Your folders and videos with an active share link, all in one place.' : 'A little space for everything you want to keep and share.'
-  const navigate = (next: Section) => { setSection(next); setSearch(''); setMobileNav(false) }
-  function openUpload(files: File[] = []) { setInitialFiles(files); setUploadOpen(true) }
+  const query = search.toLowerCase()
+  const visibleVideos = data.videos
+    .filter(video => section === 'shared' ? Boolean(video.share_token) : activeFolder ? video.folder_id === activeFolder.id : true)
+    .filter(video => video.name.toLowerCase().includes(query))
+    .sort(compareVideos[sort])
+  const visibleFolders = data.folders
+    .filter(folder => section !== 'shared' || Boolean(folder.share_token))
+    .filter(folder => folder.name.toLowerCase().includes(query))
+  // A search shows every match, because "Show all" clears the search.
+  const shownFolders = section === 'all' && !search ? visibleFolders.slice(0, FOLDER_PREVIEW_COUNT) : visibleFolders
+  const emptyLibrary = section === 'all' && !search && data.videos.length === 0
+
+  const showFolders = !activeFolder && visibleFolders.length > 0
+  const showVideos = section !== 'folders' && !emptyLibrary && (visibleVideos.length > 0 || !showFolders)
+  // With no folders above the list, a second "Videos" heading would only repeat the page title.
+  const controlsInHeading = section === 'all' && data.folders.length === 0
+
+  const title = activeFolder?.name || (section === 'folders' ? 'Folders' : section === 'shared' ? 'Shared' : 'Videos')
+
+  function describe() {
+    if (activeFolder) return activeFolder.video_count ? `${countLabel(activeFolder.video_count)} · ${formatBytes(activeFolder.total_size)}` : 'Empty'
+    if (section === 'folders') return data.folders.length ? countLabel(data.folders.length, 'folder') : 'No folders'
+    if (section === 'shared') {
+      const links = data.videos.filter(video => video.share_token).length + data.folders.filter(folder => folder.share_token).length
+      return links ? countLabel(links, 'active link') : 'No active links'
+    }
+    if (!data.videos.length) return 'No videos yet'
+    const totalSize = data.videos.reduce((sum, video) => sum + video.size, 0)
+    return `${countLabel(data.videos.length, data.videos.some(isZip) ? 'item' : 'video')} · ${formatBytes(totalSize)}`
+  }
+
+  function navigate(next: Section) {
+    setSection(next)
+    setSearch('')
+    setMobileNav(false)
+  }
+  function openUpload(files: File[] = []) {
+    setInitialFiles(files)
+    setUploadOpen(true)
+  }
+  function newFolder() {
+    setAction({ type: 'new-folder' })
+  }
+  function retry() {
+    setError(null)
+    setLoading(true)
+    void refresh()
+  }
   async function afterChange() {
     await refresh()
     if (action?.type === 'delete-folder' && activeFolder?.id === action.folder.id) setSection('all')
   }
 
-  function folderCard(folder: Folder) {
-    return <div className={`folder-card color-${folder.color}`} key={folder.id}><button className="folder-card-main" onClick={() => navigate(`folder:${folder.id}`)}><span className="folder-graphic"><FolderIcon fill="currentColor" strokeWidth={1.2} /></span><strong>{folder.name}</strong><span>{folder.video_count} {folder.video_count === 1 ? 'item' : 'items'}<span className="mx-1.5">·</span>{formatBytes(folder.total_size)}</span></button><Button variant="ghost" size="icon" className={cn("folder-share", folder.share_token && "text-primary")} aria-label={`Share folder ${folder.name}`} title="Share folder" onClick={() => setAction({ type: 'share-folder', folder })}><Link2 /></Button><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="folder-menu" aria-label={`Options for ${folder.name}`}><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => navigate(`folder:${folder.id}`)}><FolderOpen />Open folder</DropdownMenuItem><DropdownMenuItem onSelect={() => setAction({ type: 'share-folder', folder })}><Link2 />Share folder</DropdownMenuItem><DropdownMenuItem onSelect={() => setAction({ type: 'rename-folder', folder })}><Pencil />Rename</DropdownMenuItem><DropdownMenuSeparator /><DropdownMenuItem className="text-destructive" onSelect={() => setAction({ type: 'delete-folder', folder })}><Trash2 />Delete folder</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
+  function onDragEnter(event: React.DragEvent) {
+    if (!event.dataTransfer.types.includes('Files') || uploadOpen) return
+    event.preventDefault()
+    dragDepth.current++
+    setDragging(true)
+  }
+  function onDragOver(event: React.DragEvent) {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+  }
+  function onDragLeave(event: React.DragEvent) {
+    if (!dragging) return
+    event.preventDefault()
+    dragDepth.current--
+    if (dragDepth.current <= 0) setDragging(false)
+  }
+  function onDrop(event: React.DragEvent) {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    dragDepth.current = 0
+    setDragging(false)
+    if (!uploadOpen) openUpload(Array.from(event.dataTransfer.files))
   }
 
-  return <div className="app-shell" onDragEnter={event => { if (!event.dataTransfer.types.includes('Files') || uploadOpen) return; event.preventDefault(); dragDepth.current++; setDragging(true) }} onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDragLeave={event => { if (!dragging) return; event.preventDefault(); dragDepth.current--; if (dragDepth.current <= 0) setDragging(false) }} onDrop={event => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); dragDepth.current = 0; setDragging(false); if (!uploadOpen) openUpload(Array.from(event.dataTransfer.files)) }}>
-    {mobileNav && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
-    <aside className={cn('sidebar', mobileNav && 'mobile-open')}><div className="sidebar-brand"><Brand /><Button variant="ghost" size="icon" className="mobile-close" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X /></Button></div>
-      <div className="workspace-card"><span className="workspace-avatar"><Film size={19} /></span><div><strong>My workspace</strong><span>Your personal video space</span></div></div>
-      <div className="nav-label">LIBRARY</div><nav className="main-nav" aria-label="Library"><button className={cn(section === 'all' && 'selected')} onClick={() => navigate('all')}><LayoutGrid />All videos<span>{data.videos.length}</span></button><button className={cn(section === 'folders' && 'selected')} onClick={() => navigate('folders')}><FolderOpen />Folders<span>{data.folders.length}</span></button><button className={cn(section === 'shared' && 'selected')} onClick={() => navigate('shared')}><Link2 />Shared links<span>{sharedCount}</span></button></nav>
-      <div className="nav-label folders-label"><span>YOUR FOLDERS</span><button aria-label="Create folder" onClick={() => setAction({ type: 'new-folder' })}><Plus size={15} /></button></div><nav className="folder-nav" aria-label="Folders">{data.folders.length ? data.folders.map(folder => <button className={cn(section === `folder:${folder.id}` && 'selected')} key={folder.id} onClick={() => navigate(`folder:${folder.id}`)}><span className={`folder-dot color-${folder.color}`} /><span className="truncate">{folder.name}</span></button>) : <p>A little organization goes a long way.<button onClick={() => setAction({ type: 'new-folder' })}>Create your first folder <ArrowRight size={12} /></button></p>}</nav>
-      <div className="sidebar-bottom"><div className="storage-card"><div><Cloud size={17} /><strong>Your space</strong><span className="storage-dot" /></div><p><strong>{formatBytes(totalSize)}</strong> stored across {data.videos.length} {data.videos.length === 1 ? 'item' : 'items'}</p><span className="storage-caption">Room for your next big thing.</span></div><div className="profile"><span className="profile-avatar">Y</span><div><strong>Your library</strong><span>Personal workspace</span></div>{!local && <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" onClick={() => void api('/api/session', { method: 'DELETE' }).then(onLogout).catch(err => toast.error(errorMessage(err)))}><LogOut /></Button>}<LockKeyhole className="profile-lock" size={14} /></div></div>
-    </aside>
-    <div className="main-shell"><header className="topbar"><div className="topbar-location"><Button variant="ghost" size="icon" className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Menu /></Button><span>Workspace</span><ChevronRight size={13} /><strong>{activeFolder ? 'Folders' : title}</strong></div><div className="global-search"><Search size={16} /><input ref={searchInput} aria-label="Search library" placeholder="Search your library…" value={search} onChange={event => setSearch(event.target.value)} />{search ? <button aria-label="Clear search" onClick={() => setSearch('')}><X size={14} /></button> : <kbd>⌘ K</kbd>}</div><Button variant="ghost" size="icon" className="help-button" aria-label="How Frame works" onClick={() => toast.info('Your videos, simply organized.', { description: 'Upload a video, put it in a folder, and use the video or folder’s link icon to share. You can rename, move, or download videos from the three-dot menu.', duration: 9000 })}><CircleHelp /></Button></header>
-      <main className="main-content"><div className={cn("page-heading", activeFolder && "folder-heading")}><div>{activeFolder && <button className="back-link" onClick={() => navigate('folders')}><FolderOpen size={13} />Folders<ChevronRight size={12} /></button>}<h1>{title}<span className="heading-dot">.</span></h1><p>{description}</p></div><div className="heading-actions">{activeFolder && <Button variant="outline" aria-label="Share folder" onClick={() => setAction({ type: 'share-folder', folder: activeFolder })}><Link2 /><span>Share folder</span></Button>}{!activeFolder && <Button aria-label="New folder" variant="outline" onClick={() => setAction({ type: 'new-folder' })}><FolderPlus /><span>New folder</span></Button>}<Button onClick={() => openUpload()}><Plus /><span>Upload</span></Button></div></div>
-        {error ? <div className="error-state"><Cloud size={28} /><h2>Couldn’t load your library</h2><p>{error}</p><Button onClick={() => { setLoading(true); void refresh() }}>Try again</Button></div> : loading ? <div className="loading-state"><Loader2 className="animate-spin" /><p>Getting your space ready…</p></div> : <>
-          {section === 'all' && !search && data.videos.length === 0 && <section className="welcome-banner"><div className="welcome-copy"><span className="eyebrow"><span />A HOME FOR YOUR VIDEOS</span><h2>Your videos.<br />All together.</h2><p>Keep the good stuff. Give it a folder.<br className="desktop-break" /> Share it with a simple link.</p><button onClick={() => openUpload()}>Let’s add your first video <ArrowRight size={15} /></button></div><div className="welcome-art" aria-hidden="true"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-spark spark-one">+</div><div className="art-spark spark-two">+</div><div className="art-folder"><span /><FolderIcon fill="currentColor" strokeWidth={0.5} /></div><div className="art-video"><div className="art-landscape"><div className="art-sun" /><div className="art-hill hill-back" /><div className="art-hill hill-front" /><span><Play fill="currentColor" strokeWidth={0} /></span></div><div className="art-video-lines"><i /><i /><span>00:24</span></div></div><div className="art-link"><Link2 size={22} /><span>Ready to share</span><span className="art-check"><Check size={12} /></span></div></div></section>}
-          {(section === 'all' || section === 'folders' || (section === 'shared' && visibleFolders.length > 0)) && <section className="folders-section"><div className="section-heading"><h2>Folders <span>{visibleFolders.length}</span></h2>{section === 'all' && data.folders.length > 3 && <button onClick={() => navigate('folders')}>View all <ArrowRight size={14} /></button>}</div><div className="folder-grid">{(section === 'all' ? visibleFolders.slice(0, 3) : visibleFolders).map(folderCard)}{section !== 'shared' && (!search || !visibleFolders.length) && <button className={cn('new-folder-card', !data.folders.length && 'first-folder')} onClick={() => setAction({ type: 'new-folder' })}><span><Plus size={20} /></span><div><strong>{search ? 'Create a folder' : data.folders.length ? 'New folder' : 'Create your first folder'}</strong>{!data.folders.length && <p>Keep your videos in good company.</p>}</div></button>}</div></section>}
-          {section !== 'folders' && (section !== 'shared' || visibleVideos.length > 0 || visibleFolders.length === 0) && <section className="videos-section"><div className="video-toolbar"><div className="section-heading"><h2>{search ? 'Search results' : activeFolder || section === 'shared' ? 'Videos' : 'Your videos'} <span>{visibleVideos.length}</span></h2></div><div className="toolbar-controls"><div className="sort-select"><ArrowDownUp size={13} /><select aria-label="Sort videos" value={sort} onChange={event => setSort(event.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="size">Largest first</option></select></div><div className="view-toggle" role="group" aria-label="Video layout"><button className={cn(view === 'grid' && 'selected')} aria-label="Grid view" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><Grid2X2 size={16} /></button><button className={cn(view === 'list' && 'selected')} aria-label="List view" aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={17} /></button></div></div></div>
-            {visibleVideos.length ? <div className={view === 'grid' ? 'video-grid' : 'video-list'}>{visibleVideos.map(video => <VideoCard key={video.id} video={video} view={view} folderName={data.folders.find(folder => folder.id === video.folder_id)?.name} onPlay={() => setPlaying(video)} onAction={setAction} />)}</div> : <div className="empty-videos"><div className="empty-icon"><span />{search ? <Search size={26} /> : section === 'shared' ? <Link2 size={26} /> : <Film size={27} />}</div><h3>{search ? 'No videos found' : section === 'shared' ? 'No shared links yet' : activeFolder ? 'This folder is a fresh start' : 'Every library starts with one video'}</h3><p>{search ? `No matches for “${search}”. Try another name.` : section === 'shared' ? 'Create a link on a folder or video and it will show up here.' : activeFolder ? 'Upload a video here, or move one from your library.' : 'Drop a video anywhere, or choose one from your device.'}</p><Button variant={section === 'shared' || search ? 'outline' : 'default'} onClick={() => search ? setSearch('') : section === 'shared' ? navigate('folders') : openUpload()}>{search ? <X /> : section === 'shared' ? <LayoutGrid /> : <Upload size={15} />}{search ? 'Clear search' : section === 'shared' ? 'Go to your folders' : 'Upload your first video'}</Button>{!search && section !== 'shared' && <small>MP4, MOV, WebM, ZIP & more · Up to 5 GB</small>}</div>}
-          </section>}
-          <footer className="library-footer"><span><LockKeyhole size={12} />Private by default. Shared on your terms.</span><span>Less managing. More creating.</span></footer>
-        </>}
-      </main>
+  const clearSearch = (
+    <Button variant="outline" onClick={() => setSearch('')}>
+      Clear search
+    </Button>
+  )
+  const controls = <ListControls sort={sort} view={view} onSort={setSort} onView={setView} />
+
+  function emptyVideos() {
+    if (search) {
+      return (
+        <EmptyState icon={Search} title="No results" action={clearSearch}>
+          Nothing here is named “{search}”.
+        </EmptyState>
+      )
+    }
+    if (section === 'shared') {
+      return (
+        <EmptyState icon={Link2} title="No active links" action={<Button variant="outline" onClick={() => navigate('folders')}>Go to folders</Button>}>
+          Turn on the link for a video or folder and it appears here.
+        </EmptyState>
+      )
+    }
+    return (
+      <EmptyState
+        icon={Film}
+        title="This folder is empty"
+        action={(
+          <Button onClick={() => openUpload()}>
+            <Upload />
+            Upload
+          </Button>
+        )}
+      >
+        Upload a video here, or move one in from your library.
+      </EmptyState>
+    )
+  }
+
+  function content() {
+    if (error) {
+      return (
+        <EmptyState alert icon={CircleAlert} title="Couldn’t load your library" action={<Button onClick={retry}>Try again</Button>}>
+          {error}
+        </EmptyState>
+      )
+    }
+    if (loading) return <LibrarySkeleton />
+    return (
+      <>
+        {emptyLibrary && <EmptyLibrary onUpload={() => openUpload()} />}
+
+        {showFolders && (
+          <section className="library-section" aria-label="Folders">
+            {section !== 'folders' && (
+              <div className="section-heading">
+                <h2>Folders</h2>
+                {shownFolders.length < visibleFolders.length && (
+                  <button type="button" className="text-button" onClick={() => navigate('folders')}>Show all</button>
+                )}
+              </div>
+            )}
+            <div className="folder-grid">
+              {shownFolders.map(folder => (
+                <FolderCard
+                  key={folder.id}
+                  folder={folder}
+                  videos={data.videos}
+                  onOpen={() => navigate(`folder:${folder.id}`)}
+                  onAction={setAction}
+                />
+              ))}
+              {section === 'folders' && !search && <NewFolderTile onClick={newFolder} />}
+            </div>
+          </section>
+        )}
+
+        {section === 'folders' && !showFolders && (search ? (
+          <EmptyState icon={Search} title="No results" action={clearSearch}>
+            No folder is named “{search}”.
+          </EmptyState>
+        ) : (
+          <EmptyState
+            icon={FolderIcon}
+            title="No folders yet"
+            action={(
+              <Button onClick={newFolder}>
+                <FolderPlus />
+                New folder
+              </Button>
+            )}
+          >
+            Group related videos and share them with one link.
+          </EmptyState>
+        ))}
+
+        {showVideos && (
+          <section className="library-section" aria-label="Videos">
+            {visibleVideos.length > 0 && !controlsInHeading && (
+              <div className="section-heading">
+                <h2>{section === 'all' && !search ? 'All videos' : 'Videos'}</h2>
+                {controls}
+              </div>
+            )}
+            {visibleVideos.length > 0 ? (
+              <div className={view === 'grid' ? 'media-grid' : 'video-list'} data-in-folder={Boolean(activeFolder)}>
+                {visibleVideos.map(video => (
+                  <VideoCard
+                    key={video.id}
+                    video={video}
+                    view={view}
+                    folderName={activeFolder ? undefined : data.folders.find(folder => folder.id === video.folder_id)?.name}
+                    onPlay={() => setPlaying(video)}
+                    onAction={setAction}
+                  />
+                ))}
+              </div>
+            ) : emptyVideos()}
+          </section>
+        )}
+      </>
+    )
+  }
+
+  const ready = !loading && !error
+
+  return (
+    <div className="app-shell" onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+      <Sidebar
+        data={data}
+        ready={ready}
+        section={section}
+        local={local}
+        open={mobileNav}
+        inert={isDrawer && !mobileNav}
+        closeRef={closeButton}
+        onNavigate={navigate}
+        onNewFolder={newFolder}
+        onClose={() => setMobileNav(false)}
+        onLogout={onLogout}
+      />
+
+      <div className="main-shell" inert={isDrawer && mobileNav}>
+        <header className="toolbar">
+          <Button ref={menuButton} variant="ghost" size="icon" className="text-foreground min-[861px]:hidden" aria-label="Open navigation" onClick={() => setMobileNav(true)}>
+            <Menu />
+          </Button>
+          <div className="library-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              ref={searchInput}
+              aria-label="Search library"
+              placeholder="Search"
+              autoComplete="off"
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+            />
+            {search ? (
+              <button type="button" aria-label="Clear search" onClick={() => { setSearch(''); searchInput.current?.focus() }}>
+                <X size={15} />
+              </button>
+            ) : <kbd>{searchHint}</kbd>}
+          </div>
+          <div className="toolbar-actions">
+            <Button variant="outline" className="max-[700px]:w-9 max-[700px]:px-0 max-[700px]:pointer-coarse:w-11" aria-label="New folder" title="New folder" onClick={newFolder}>
+              <FolderPlus />
+              <span className="max-[700px]:sr-only">New folder</span>
+            </Button>
+            <Button className="max-[700px]:w-9 max-[700px]:px-0 max-[700px]:pointer-coarse:w-11" onClick={() => openUpload()}>
+              <Upload />
+              <span className="max-[700px]:sr-only">Upload</span>
+            </Button>
+          </div>
+        </header>
+
+        <main className="library-main">
+          <div className="page-heading">
+            <div className="page-title">
+              {activeFolder && (
+                <button type="button" className="text-button back-link" onClick={() => navigate('folders')}>
+                  <ChevronLeft size={16} aria-hidden="true" />
+                  Folders
+                </button>
+              )}
+              <h1>{title}</h1>
+              <p>{ready ? describe() : '\u00a0'}</p>
+            </div>
+            {activeFolder && (
+              <Button
+                variant="outline"
+                aria-label={activeFolder.share_token ? 'Share folder, Link on' : 'Share folder'}
+                onClick={() => setAction({ type: 'share-folder', folder: activeFolder })}
+              >
+                {activeFolder.share_token ? <span className="live-dot" /> : <Link2 />}
+                {activeFolder.share_token ? 'Link on' : 'Share folder'}
+              </Button>
+            )}
+            {ready && controlsInHeading && visibleVideos.length > 0 && controls}
+          </div>
+          {content()}
+        </main>
+      </div>
+
+      {dragging && (
+        <div className="drop-overlay">
+          <UploadCloud size={52} strokeWidth={1.5} aria-hidden="true" />
+          <h2>{activeFolder ? `Drop to upload to ${activeFolder.name}` : 'Drop to upload'}</h2>
+        </div>
+      )}
+
+      <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} folders={data.folders} defaultFolder={activeFolder?.id || null} initialFiles={initialFiles} onComplete={refresh} />
+      <LibraryDialogs action={action} close={() => setAction(null)} folders={data.folders} refresh={afterChange} />
+      <PlayerDialog video={playing} close={() => setPlaying(null)} share={video => setAction({ type: 'share', video })} />
     </div>
-    {dragging && <div className="page-drop-overlay"><UploadCloud size={52} /><h2>Drop your files here</h2><p>We’ll take care of the rest.</p></div>}
-    <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} folders={data.folders} defaultFolder={folderId} initialFiles={initialFiles} onComplete={refresh} />
-    <LibraryDialogs action={action} close={() => setAction(null)} folders={data.folders} refresh={afterChange} />
-    <PlayerDialog video={playing} close={() => setPlaying(null)} share={video => setAction({ type: 'share', video })} />
-  </div>
+  )
 }

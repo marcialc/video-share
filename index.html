@@ -4,9 +4,13 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#fafaf9" />
-    <meta name="description" content="A little space for your videos. Upload, organize, and share with Frame." />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161617" />
+    <meta name="description" content="Upload, organize and share your videos." />
     <title>Frame — Your video library</title>
+    <!-- Shared videos are always dark; set it before first paint so light-mode visitors see no white flash. -->
+    <script>if (/^\/s\/[^/]+\/?$/.test(location.pathname)) document.documentElement.classList.add('public-dark')</script>
+    <style>.public-dark { background: #0b0b0c }</style>
   </head>
   <body>
     <div id="root"></div>

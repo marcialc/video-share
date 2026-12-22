@@ -1,0 +1,75 @@
+/* Public pages and sign-in. */
+
+/* `isolation` keeps the glow (z-index -1) above the page ground; `overflow: clip` trims it without a scroll container. */
+.public-page { position: relative; isolation: isolate; display: flex; flex-direction: column; min-height: 100dvh; overflow: clip; }
+.public-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 16px; height: 60px; padding: 0 24px; }
+.public-main { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 12px 24px 40px; }
+.public-footer { flex: none; padding: 0 24px 20px; text-align: center; font-size: .75rem; color: var(--muted-foreground); }
+
+.public-notice { display: grid; justify-items: center; gap: 8px; max-width: 400px; margin: auto; padding: 48px 0; text-align: center; }
+.public-notice h1 { font-size: 1.5rem; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; }
+.public-notice h2 { font-size: 1.125rem; font-weight: 600; letter-spacing: -.01em; }
+.public-notice p { color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+/* Watch page. The 72dvh cap is applied to the width too, so a capped player stays 16:9 with no side bars. */
+.watch-stage { --player-max-h: 72dvh; width: min(100%, 1200px, calc(72dvh * 16 / 9)); margin: 0 auto; }
+.watch-screen { position: relative; }
+.watch-player { overflow: hidden; border-radius: 14px; background: #000; }
+.watch-player-skeleton { aspect-ratio: 16 / 9; border-radius: 14px; }
+.watch-glow { position: absolute; inset: -5%; z-index: -1; opacity: .35; filter: blur(60px) saturate(1.6); pointer-events: none; }
+.watch-glow img { width: 100%; height: 100%; object-fit: cover; }
+.watch-heading { padding-top: 20px; }
+.watch-heading h1, .watch-zip h1 { font-size: 1.5rem; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.watch-heading p { margin-top: 6px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+
+.watch-zip { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); width: min(100%, 440px); margin: auto; text-align: center; }
+.watch-zip-panel { overflow: hidden; border-radius: var(--radius-dialog); background: var(--fill); }
+.watch-zip-size { font-variant-numeric: tabular-nums; margin-bottom: 14px; }
+
+/* Folder page */
+.folder-page-heading { display: flex; align-items: center; gap: 16px; padding: 20px 0 32px; }
+.folder-page-icon { flex: none; width: 48px; height: 48px; color: var(--folder-color); }
+.folder-page-title { flex: 1; min-width: 0; }
+.folder-page-title h1 { font-size: 1.75rem; font-weight: 700; line-height: 1.1; letter-spacing: -.022em; overflow-wrap: anywhere; }
+.folder-page-title p { margin-top: 6px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.folder-item-info { display: flex; align-items: flex-start; gap: 8px; padding-top: 10px; }
+.folder-item-name { display: block; max-width: 100%; border-radius: 4px; }
+/* Pulls the button up so its icon lines up with the first line of the name. */
+.folder-item-download { margin: -8px -8px 0 0; }
+@media (pointer: coarse) { .folder-item-download { margin: -12px -12px 0 0; } }
+
+/* Placeholders, sized like the content they stand in for. */
+.public-skeleton { border-radius: 6px; background: var(--fill); animation: public-pulse 1.6s ease-in-out infinite alternate; }
+.public-skeleton-title { width: min(100%, 280px); height: 1.8rem; }
+.folder-page-title .public-skeleton-title { height: 1.925rem; }
+.public-skeleton-line { width: 120px; height: .875rem; margin: 8px 0 4px; }
+.public-skeleton-folder { flex: none; width: 48px; height: 48px; border-radius: 12px; }
+.public-skeleton-thumb { aspect-ratio: 16 / 9; border-radius: var(--radius-media); }
+@keyframes public-pulse { to { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .public-skeleton { animation: none; } }
+
+/* Sign-in, and the app's own loading and error states */
+.login-page { display: grid; place-items: center; min-height: 100dvh; padding: 32px 20px; }
+.login-column { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; width: 100%; max-width: 340px; text-align: center; }
+.login-column h1 { margin-top: 20px; font-size: 1.75rem; font-weight: 700; line-height: 1.1; letter-spacing: -.022em; text-wrap: balance; }
+.login-form { width: 100%; margin-top: 28px; text-align: left; }
+.login-form label { display: block; margin-bottom: 6px; font-weight: 500; }
+/* Always takes one line, so an error does not move the form. */
+.login-error { min-height: 1.25rem; margin: 6px 0 8px; font-size: .8125rem; line-height: 1.25rem; color: var(--destructive); }
+.login-setup { margin-top: 12px; line-height: 1.55; color: var(--muted-foreground); }
+.login-setup code { padding: 2px 5px; border-radius: 6px; font-size: .8125rem; color: var(--foreground); background: var(--fill); overflow-wrap: anywhere; }
+
+.app-state { display: grid; place-content: center; justify-items: center; gap: 16px; min-height: 100dvh; padding: 24px; text-align: center; }
+/* The session check is usually instant; only show the mark when it is not. */
+.app-state-loading { animation: fade-in 200ms var(--ease-out) 300ms backwards; }
+
+/* Toasts */
+.toast-error [data-icon] { color: var(--destructive); }
+
+@media (max-width: 600px) {
+  .public-header { height: 56px; padding: 0 16px; }
+  .public-main { padding: 8px 16px 32px; }
+  .watch-heading { padding-top: 16px; }
+  .folder-page-heading { gap: 12px; padding: 12px 0 24px; }
+  .folder-page-icon, .public-skeleton-folder { width: 40px; height: 40px; }
+}
