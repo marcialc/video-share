@@ -136,6 +136,28 @@ test('invalid input is rejected, incomplete uploads can be canceled, and login a
   assert.equal((await request('/api/session', { method: 'POST', data: { password }, headers: { 'CF-Connecting-IP': '192.0.2.10' } })).status, 429)
 })
 
+test('zip files can be uploaded, shared by link or folder, and always download', async () => {
+  const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex') // An empty zip archive.
+  const folder = await jsonResponse('/api/folders', { method: 'POST', data: { name: 'Assets' } }, 201)
+  const upload = await jsonResponse('/api/uploads', { method: 'POST', data: { name: 'Project files', originalName: 'Project files.zip', size: zip.length, mimeType: 'application/zip', folderId: folder.id, duration: null } }, 201)
+  const part = await jsonResponse(`/api/uploads/${upload.id}/parts/1`, { method: 'PUT', body: zip, headers: { 'Content-Length': String(zip.length), 'Content-Type': 'application/octet-stream' } })
+  await jsonResponse(`/api/uploads/${upload.id}/complete`, { method: 'POST', data: { parts: [part] } })
+  const { token } = await jsonResponse(`/api/videos/${upload.id}/share`, { method: 'POST' })
+  const shared = await jsonResponse(`/api/shared/${token}`, { authenticated: false })
+  assert.equal(shared.mime_type, 'application/zip')
+  assert.equal(shared.original_name, 'Project files.zip')
+  const folderShare = await jsonResponse(`/api/folders/${folder.id}/share`, { method: 'POST' })
+  for (const path of [`/api/shared/${token}/media`, `/api/shared-folders/${folderShare.token}/videos/${upload.id}/media`]) {
+    const download = await request(path, { authenticated: false })
+    assert.equal(download.status, 200)
+    assert.equal(download.headers.get('content-type'), 'application/zip')
+    assert.match(download.headers.get('content-disposition'), /^attachment; filename="Project files\.zip"/)
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), zip)
+  }
+  await jsonResponse(`/api/videos/${upload.id}`, { method: 'DELETE' })
+  await jsonResponse(`/api/folders/${folder.id}`, { method: 'DELETE' })
+})
+
 test('folder links expose current ready videos without a password and stop on moves or revocation', { timeout: 30000 }, async () => {
   const folder = await jsonResponse('/api/folders', { method: 'POST', data: { name: 'Shareable collection', color: 'green' } }, 201)
   const other = await jsonResponse('/api/folders', { method: 'POST', data: { name: 'Other collection' } }, 201)

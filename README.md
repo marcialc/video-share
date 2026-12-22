@@ -6,7 +6,7 @@ Frame is built for one owner: you sign in with a single password, and everything
 
 ## Features
 
-- **Uploads**: drag-and-drop multiple videos with progress, cancel, and per-chunk retries (10 MiB multipart chunks, up to 5 GiB per video)
+- **Uploads**: drag-and-drop multiple videos and zip files with progress, cancel, and per-chunk retries (10 MiB multipart chunks, up to 5 GiB per file)
 - **Library**: folders with colors, rename and move videos without copying files, search, sort, and grid or list views
 - **Playback**: browser-generated thumbnails and durations; streaming with HTTP range support for seeking; originals always downloadable
 - **Sharing**: public video pages at `/s/:token` and folder pages at `/f/:token`; links can be revoked at any time, and a new link after revocation gets a new token
@@ -109,7 +109,7 @@ This type-checks and builds the project, then runs integration tests against iso
 ## Limits
 
 - One owner and flat folders only: no team accounts and no nested folders.
-- Accepts MP4, MOV, WebM, M4V, and OGV. Files are served as uploaded, with no transcoding or adaptive streaming, so playback depends on the browser's codec support. H.264/AAC MP4 is the safest choice for sharing.
+- Accepts MP4, MOV, WebM, M4V, and OGV videos, plus ZIP files. Zip files are shared the same way as videos but can only be downloaded, not previewed. Files are served as uploaded, with no transcoding or adaptive streaming, so playback depends on the browser's codec support. H.264/AAC MP4 is the safest choice for sharing.
 - A failed chunk retries while the page stays open, but reloading the page doesn't resume an upload. R2 aborts incomplete multipart uploads after its lifecycle period (seven days by default).
 
 ## References

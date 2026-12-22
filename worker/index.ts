@@ -1,4 +1,4 @@
-import { CHUNK_SIZE, MAX_FILE_SIZE, VIDEO_TYPES } from '../shared/types'
+import { CHUNK_SIZE, isZip, MAX_FILE_SIZE, UPLOAD_TYPES } from '../shared/types'
 import type { Folder, PublicVideo, Video } from '../shared/types'
 import { authenticated, session } from './auth'
 import { HttpError, json, readJson, secure, validName } from './http'
@@ -29,7 +29,8 @@ async function media(request: Request, env: Env, video: VideoRow, thumbnail: boo
   const meta = await env.VIDEOS.head(key)
   if (!meta) throw new HttpError(404, 'File not found.')
   const headers = new Headers({ 'Content-Type': thumbnail ? 'image/jpeg' : video.mime_type, 'Accept-Ranges': 'bytes', ETag: meta.httpEtag })
-  if (new URL(request.url).searchParams.has('download') && !thumbnail) {
+  // Zip files can't be viewed in the browser, so they always download under their original name.
+  if (!thumbnail && (isZip(video) || new URL(request.url).searchParams.has('download'))) {
     const filename = video.original_name.replace(/[^\x20-\x7E]|["\\]/g, '_')
     headers.set('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(video.original_name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16))}`)
   }
@@ -135,8 +136,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     const body = await readJson(request)
     const name = validName(body.name)
     const originalName = validName(body.originalName, 255)
-    if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_FILE_SIZE) throw new HttpError(400, 'Videos must be between 1 byte and 5 GB.')
-    if (typeof body.mimeType !== 'string' || !VIDEO_TYPES.includes(body.mimeType)) throw new HttpError(400, 'Choose an MP4, MOV, WebM, M4V, or OGV video.')
+    if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_FILE_SIZE) throw new HttpError(400, 'Files must be between 1 byte and 5 GB.')
+    if (typeof body.mimeType !== 'string' || !UPLOAD_TYPES.includes(body.mimeType)) throw new HttpError(400, 'Choose an MP4, MOV, WebM, M4V, or OGV video, or a ZIP file.')
     const folder = await folderId(env, body.folderId)
     const id = crypto.randomUUID()
     const key = `videos/${id}`

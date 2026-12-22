@@ -1,16 +1,17 @@
 import { api, ApiError } from './api'
-import { MAX_FILE_SIZE, VIDEO_TYPES } from '../../shared/types'
+import { MAX_FILE_SIZE, UPLOAD_TYPES, ZIP_TYPE } from '../../shared/types'
 
 export interface UploadItem { id: string; name: string; progress: number; status: 'waiting' | 'uploading' | 'done' | 'error'; error?: string }
 
 function mimeType(file: File) {
-  const extensions: Record<string, string> = { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', m4v: 'video/x-m4v', ogv: 'video/ogg' }
-  return VIDEO_TYPES.includes(file.type) ? file.type : extensions[file.name.split('.').pop()?.toLowerCase() ?? '']
+  const extensions: Record<string, string> = { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', m4v: 'video/x-m4v', ogv: 'video/ogg', zip: ZIP_TYPE }
+  // Windows reports zips as application/x-zip-compressed; the extension lookup normalizes that.
+  return UPLOAD_TYPES.includes(file.type) ? file.type : extensions[file.name.split('.').pop()?.toLowerCase() ?? '']
 }
 
 export function validateFile(file: File) {
-  if (!mimeType(file)) return 'Choose an MP4, MOV, WebM, M4V, or OGV video.'
-  if (file.size > MAX_FILE_SIZE) return 'This video is larger than 5 GB.'
+  if (!mimeType(file)) return 'Choose an MP4, MOV, WebM, M4V, or OGV video, or a ZIP file.'
+  if (file.size > MAX_FILE_SIZE) return 'This file is larger than 5 GB.'
   if (file.size === 0) return 'This file is empty.'
   return null
 }
@@ -82,9 +83,9 @@ function uploadPart(path: string, chunk: Blob, onProgress: (loaded: number) => v
 export async function uploadVideo(file: File, folderId: string | null, onProgress: (progress: number) => void, signal: AbortSignal): Promise<void> {
   const validation = validateFile(file)
   if (validation) throw new Error(validation)
-  const metadata = await videoMetadata(file)
+  const metadata = mimeType(file) === ZIP_TYPE ? { duration: null, thumbnail: null } : await videoMetadata(file)
   signal.throwIfAborted()
-  const { id, chunkSize } = await api<{ id: string; chunkSize: number }>('/api/uploads', { method: 'POST', signal, body: JSON.stringify({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 180) || 'Untitled video', originalName: file.name, size: file.size, mimeType: mimeType(file), folderId, duration: metadata.duration }) })
+  const { id, chunkSize } = await api<{ id: string; chunkSize: number }>('/api/uploads', { method: 'POST', signal, body: JSON.stringify({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 180) || 'Untitled', originalName: file.name, size: file.size, mimeType: mimeType(file), folderId, duration: metadata.duration }) })
   let completed = false
   try {
     const parts: { partNumber: number; etag: string }[] = []
@@ -104,7 +105,7 @@ export async function uploadVideo(file: File, folderId: string | null, onProgres
           signal.throwIfAborted()
         }
       }
-      if (!uploaded) throw new Error('Couldn’t upload this video.')
+      if (!uploaded) throw new Error('Couldn’t upload this file.')
     }
     signal.throwIfAborted()
     // Completion is intentionally not abortable: a completed video must not be removed on cancellation.

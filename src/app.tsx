@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Download, Film, Link2, Loader2, LockKeyhole } from 'lucide-react'
+import { ArrowRight, Download, FileArchive, Film, Link2, Loader2, LockKeyhole } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { Brand } from './components/brand'
 import { Library } from './components/library'
-import { VideoPlayer } from './components/player'
+import { VideoPlayer, ZipPreview } from './components/player'
 import { SharedFolder } from './components/shared-folder'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { api, errorMessage } from './lib/api'
 import { formatBytes, formatDuration } from './lib/utils'
-import type { PublicVideo } from '../shared/types'
+import { isZip, type PublicVideo } from '../shared/types'
 
 function SharedVideo({ token }: { token: string }) {
   const [video, setVideo] = useState<PublicVideo | null>(null)
@@ -17,7 +17,7 @@ function SharedVideo({ token }: { token: string }) {
   useEffect(() => {
     void api<PublicVideo>(`/api/shared/${token}`).then(result => { setVideo(result); document.title = `${result.name} — Frame` }).catch(err => setError(errorMessage(err)))
   }, [token])
-  return <div className="shared-page"><header><Brand /><span><Link2 size={14} />Shared with you</span></header><main>{error ? <div className="shared-error"><span className="dialog-icon"><Link2 /></span><h1>This link isn’t available</h1><p>{error}</p></div> : !video ? <div className="loading-state"><Loader2 className="animate-spin" /><p>Loading your video…</p></div> : <><div className="shared-eyebrow">A VIDEO WORTH SHARING</div><h1>{video.name}</h1><p className="shared-meta">{formatBytes(video.size)}{video.duration !== null && ` · ${formatDuration(video.duration)}`}</p><VideoPlayer source={`/api/shared/${token}/media`} poster={video.has_thumbnail ? `/api/shared/${token}/thumbnail` : undefined} name={video.name} /><div className="shared-bottom"><div><span className="shared-avatar"><Film size={19} /></span><div><strong>A little moment, sent your way.</strong><p>Shared privately with a Frame link.</p></div></div><Button variant="outline" asChild><a href={`/api/shared/${token}/media?download`} download><Download />Download video</a></Button></div></>}</main><footer>Keep the good stuff. <span>Made with frame.</span></footer></div>
+  return <div className="shared-page"><header><Brand /><span><Link2 size={14} />Shared with you</span></header><main>{error ? <div className="shared-error"><span className="dialog-icon"><Link2 /></span><h1>This link isn’t available</h1><p>{error}</p></div> : !video ? <div className="loading-state"><Loader2 className="animate-spin" /><p>Loading…</p></div> : <><div className="shared-eyebrow">{isZip(video) ? 'A FILE WORTH SHARING' : 'A VIDEO WORTH SHARING'}</div><h1>{video.name}</h1><p className="shared-meta">{formatBytes(video.size)}{video.duration !== null && ` · ${formatDuration(video.duration)}`}</p>{isZip(video) ? <ZipPreview filename={video.original_name} /> : <VideoPlayer source={`/api/shared/${token}/media`} poster={video.has_thumbnail ? `/api/shared/${token}/thumbnail` : undefined} name={video.name} />}<div className="shared-bottom"><div><span className="shared-avatar">{isZip(video) ? <FileArchive size={19} /> : <Film size={19} />}</span><div><strong>{isZip(video) ? 'A zip file, sent your way.' : 'A little moment, sent your way.'}</strong><p>Shared privately with a Frame link.</p></div></div><Button variant={isZip(video) ? 'default' : 'outline'} asChild><a href={`/api/shared/${token}/media?download`} download><Download />{isZip(video) ? 'Download zip' : 'Download video'}</a></Button></div></>}</main><footer>Keep the good stuff. <span>Made with frame.</span></footer></div>
 }
 
 function Login({ configured, onLogin }: { configured: boolean; onLogin: () => void }) {

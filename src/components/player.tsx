@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, ExternalLink, FileWarning, Link2, RotateCcw } from 'lucide-react'
+import { Download, ExternalLink, FileArchive, FileWarning, Link2, RotateCcw } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import { Button } from './ui/button'
 import { formatBytes, formatDate } from '@/lib/utils'
-import type { Video } from '../../shared/types'
+import { isZip, type Video } from '../../shared/types'
+
+export function ZipPreview({ filename }: { filename: string }) {
+  return <div className="zip-preview"><span><FileArchive size={34} strokeWidth={1.5} /></span><strong>{filename}</strong><p>Download this zip file to open it.</p></div>
+}
 
 export function VideoPlayer({ source, poster, name }: { source: string; poster?: string; name: string }) {
   const [failure, setFailure] = useState<number | null>(null)
@@ -29,5 +33,5 @@ export function VideoPlayer({ source, poster, name }: { source: string; poster?:
 }
 
 export function PlayerDialog({ video, close, share }: { video: Video | null; close: () => void; share: (video: Video) => void }) {
-  return <Dialog open={Boolean(video)} onOpenChange={next => { if (!next) close() }}><DialogContent className="player-dialog max-w-4xl p-0">{video && <><VideoPlayer key={video.id} source={`/api/videos/${video.id}/media`} poster={video.thumbnail_key ? `/api/videos/${video.id}/thumbnail` : undefined} name={video.name} /><div className="flex flex-wrap items-center justify-between gap-4 px-6 pb-6"><DialogHeader><DialogTitle className="max-w-xl break-words">{video.name}</DialogTitle><DialogDescription>{formatBytes(video.size)} · Added {formatDate(video.created_at)}</DialogDescription></DialogHeader><div className="flex gap-2"><Button variant="outline" asChild><a href={`/api/videos/${video.id}/media?download`} download><Download />Download</a></Button><Button onClick={() => { close(); share(video) }}><Link2 />Share video</Button></div></div></>}</DialogContent></Dialog>
+  return <Dialog open={Boolean(video)} onOpenChange={next => { if (!next) close() }}><DialogContent className="player-dialog max-w-4xl p-0">{video && <>{isZip(video) ? <ZipPreview filename={video.original_name} /> : <VideoPlayer key={video.id} source={`/api/videos/${video.id}/media`} poster={video.thumbnail_key ? `/api/videos/${video.id}/thumbnail` : undefined} name={video.name} />}<div className="flex flex-wrap items-center justify-between gap-4 px-6 pb-6"><DialogHeader><DialogTitle className="max-w-xl break-words">{video.name}</DialogTitle><DialogDescription>{formatBytes(video.size)} · Added {formatDate(video.created_at)}</DialogDescription></DialogHeader><div className="flex gap-2"><Button variant="outline" asChild><a href={`/api/videos/${video.id}/media?download`} download><Download />Download</a></Button><Button onClick={() => { close(); share(video) }}><Link2 />{isZip(video) ? 'Share file' : 'Share video'}</Button></div></div></>}</DialogContent></Dialog>
 }

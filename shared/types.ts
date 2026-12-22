@@ -27,3 +27,6 @@ export interface PublicFolder { name: string; color: FolderColor; videos: Public
 export const CHUNK_SIZE = 10 * 1024 * 1024
 export const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024
 export const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v', 'video/ogg']
+export const ZIP_TYPE = 'application/zip'
+export const UPLOAD_TYPES = [...VIDEO_TYPES, ZIP_TYPE]
+export function isZip(file: { mime_type: string }) { return file.mime_type === ZIP_TYPE }

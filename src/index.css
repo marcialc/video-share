@@ -244,6 +244,11 @@ button { text-align: inherit; }
 .player-error p { font-size: 12px; color: #ab92ba; }
 .player-recovery { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
 .player-recovery > a, .player-recovery > button { font-size: 11px; }
+.zip-preview { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 56px 24px; text-align: center; background: #f6f0fa; border: 1px solid #e8dff0; border-radius: 12px; }
+.zip-preview > span { display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: 10px; border-radius: 16px; background: white; color: #9a7eaf; }
+.zip-preview strong { font-size: 14px; font-weight: 550; color: #5c4a67; overflow-wrap: anywhere; }
+.zip-preview p { font-size: 12px; color: #776c81; }
+.player-dialog .zip-preview { border-width: 0 0 1px; border-radius: 14px 14px 0 0; }
 .shared-page { min-height: 100vh; background: #fcfafc; }
 .shared-page > header { height: 90px; display: flex; align-items: center; justify-content: space-between; padding: 0 6%; border-bottom: 1px solid #eee7f1; }
 .shared-page > header > span { display: flex; align-items: center; gap: 7px; color: #b099c0; font-size: 11px; }
